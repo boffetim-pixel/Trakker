@@ -145,6 +145,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
         <div class="stance" id="stance"><div class="k">The system says</div><h3>Loading…</h3><p class="muted">Waiting for data.</p></div>
         <ol class="stack" id="stack"></ol>
       </section>
+      <section class="sec" id="papersec">
+        <h2>Paper trading <small id="paperFor"></small></h2>
+        <div id="paper"><p class="muted">Starting…</p></div>
+      </section>
       <section class="sec">
         <h2>Levels to watch <small id="pxNow"></small></h2>
         <table class="lv" id="levels"></table>
@@ -173,6 +177,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .trl li:hover,.trl li.sel{background:var(--card)}
 .trl small{color:var(--mut)}
 .note{background:var(--card);border-left:3px solid var(--warn);padding:8px 12px;border-radius:6px;font-size:13px;margin:8px 0}
+.coinin{width:100%;height:44px;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:0 10px;font-size:16px;margin-top:4px;text-transform:uppercase}
+.coins{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}
+.coins th,.coins td{padding:5px 5px;border-top:1px solid rgba(143,122,168,.15);text-align:right;white-space:nowrap}
+.coins th:first-child,.coins td:first-child{text-align:left}.coins th{color:var(--mut);font-weight:500}
+.coins td.st{text-align:left;color:var(--mut);white-space:normal}
 </style>
     <div class="pane" id="tab-res" hidden>
       <section class="sec">
@@ -184,6 +193,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
       </section>
       <section class="sec"><h2>Year by year <small>average result per trade, and return vs holding</small></h2><div id="years"></div></section>
       <section class="sec"><h2>Is it luck? <small>checks on the same trades</small></h2><div id="checks"></div></section>
+      <section class="sec" id="coinsec">
+        <h2>Other coins <small>the frozen rules, never tuned on these</small></h2>
+        <label class="muted" for="coinList">Coins to test (Binance USDⓈ-M perpetuals)</label>
+        <input id="coinList" class="coinin" spellcheck="false" autocomplete="off">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn" id="coinBtn" type="button">Test the rules on these coins</button><button class="btn" id="coinStop" type="button" hidden>Stop</button></div>
+        <p class="muted" id="coinNote">Downloads each coin's history for the same period as your history setting, runs the frozen Validated rules on it, then throws the candles away and keeps only the results. Allow about a minute per coin.</p>
+        <div id="coinOut"></div>
+      </section>
       <section class="sec"><h2>Trades <small id="trN"></small></h2><ul class="trl" id="trades"></ul></section>
     </div>
 
@@ -629,18 +646,33 @@ if (typeof module !== 'undefined' && module.exports) module.exports = api; else 
 </script>
 <script id="wrk" type="text/plain">
 /* worker side: runs the engine away from the page so the chart stays smooth */
-let XC = null, XK = '', DATA = null, DKEY = '';
+let XC = null, XK = '', DATA = null, DKEY = '', XPC = null, XPK = '';
 function pick(P) { const sp = {}; for (const k of TTC.STRUCT_KEYS) sp[k] = P[k]; return sp }
 function getX(P, now) { const key = JSON.stringify(pick(P)) + '|' + DKEY; if (!XC || XK !== key) { XC = TTC.prepare(Object.assign({}, DATA, { now }), Object.assign({}, TTC.DEFAULTS, P)); XK = key } return XC }
+function getXP(R, now) { const key = JSON.stringify(pick(R)) + '|' + DKEY; if (XC && XK === key) return XC; if (!XPC || XPK !== key) { XPC = TTC.prepare(Object.assign({}, DATA, { now }), Object.assign({}, TTC.DEFAULTS, R)); XPK = key } return XPC }
 function lean(r) { return r.trades.map(t => ({ s: t.s, t0: t.t0, t1: t.t1, entry: t.entry, exit: t.exit, stop: t.stop, target: t.target, why: t.why, pnl: t.pnl, R: t.R, bal: t.bal, bars: t.bars })) }
 function down(c, m) { const st = Math.max(1, Math.ceil(c.length / m)), o = []; for (let i = 0; i < c.length; i += st) o.push(c[i]); if (c.length) o.push(c[c.length - 1]); return o }
 function handle(m) {
-  if (m.data) { DATA = m.data; DKEY = m.dkey; XC = null }
+  if (m.type === 'coin') { /* another coin's history: never touches the live data held below */
+    const PR = Object.assign({}, TTC.DEFAULTS, m.P), X = TTC.prepare(Object.assign({}, m.data, { now: m.now }), PR);
+    const sp2 = Object.assign({}, PR, { from: m.from, fundingFlat: 0.01 }), r = TTC.simulate(X, sp2);
+    if (!r.stats) return { type: 'coin', id: m.id, sym: m.sym, error: 'no candles in the test period' };
+    const h = TTC.split(X, sp2);
+    return { type: 'coin', id: m.id, sym: m.sym, stats: r.stats, eq: r.eq, hold: r.hold, t0: r.t0, t1: r.t1, R: r.trades.map(t => t.R), first: { n: h.first.n, eR: h.first.eR }, second: { n: h.second.n, eR: h.second.eR } };
+  }
+  if (m.data) { DATA = m.data; DKEY = m.dkey; XC = null; XPC = null }
   if (!DATA) return { type: 'error', id: m.id, error: 'no data' };
   const P = Object.assign({}, TTC.DEFAULTS, m.P), sp = Object.assign({}, P, { from: m.from || null, funding: m.funding || null, fundingFlat: 0.01 });
   if (m.type === 'run') {
     const X = getX(P, m.now), r = TTC.simulate(X, sp);
-    return {
+    let paper = null;
+    if (m.paper) {
+      const PR = Object.assign({}, TTC.DEFAULTS, m.paper.rules), X2 = getXP(PR, m.now), rp = TTC.simulate(X2, Object.assign({}, PR, { from: m.paper.from, funding: m.funding || null, fundingFlat: 0.01 }));
+      const o = rp.open;
+      paper = { eq: rp.eq, cash: rp.eq - (o ? o.upnl : 0), trades: lean(rp), pending: rp.pending ? { s: rp.pending.s } : null,
+        open: o ? { s: o.s, t0: o.t0, entry: o.entry, stop: o.stop, target: o.target, qty: o.qty, risk: o.risk } : null };
+    }
+    return { paper,
       type: 'result', id: m.id, stats: r.stats, eq: r.eq, hold: r.hold, dd: r.dd, t0: r.t0, t1: r.t1, fees: r.fees, fund: r.fund,
       trades: lean(r), open: r.open ? { s: r.open.s, t0: r.open.t0, entry: r.open.entry, stop: r.open.stop, target: r.open.target, qty: r.open.qty, fees: r.open.fees, fund: r.open.fund, risk: r.open.risk } : null,
       pending: r.pending ? { s: r.pending.s } : null, curve: down(r.curve, 900), skipWhy: r.skipWhy, signals: r.signals,
@@ -669,6 +701,11 @@ const E=window.TTC,TF=E.TF,API='https://fapi.binance.com',WSS='wss://fstream.bin
 const KEY={m15:'15m',h1:'1h',h4:'4h',d1:'1d'},VK={'15m':'m15','1h':'h1','4h':'h4','1d':'d1'};
 const cfg=Object.assign({sym:'BTCUSDT',vtf:'4h',depth:matchMedia('(max-width:760px)').matches?2:5,preset:'validated',alerts:false,heat:false},LS.get('cfg',{}));
 const P=Object.assign({},E.DEFAULTS,E.PRESETS.validated,{cap:1000,risk:2,lev:3,fee:0.05,slip:0.02,from:''},LS.get('rules',{}));
+/* paper account: rules frozen on 10 Dec 2026, written out in full so later changes to defaults or presets can never rewrite its record */
+const PAPER={start:'2026-12-10',name:'Validated v1',rules:{trig:'m15',setupTf:'h1',bias:'both',requireSetup:true,pivot:4,maxBars:40,neckWait:5,minLeg:0.5,maxOvershoot:1.5,setupFresh:8,
+  fSpike:true,spike:1.5,fSweep:false,fVol:true,qvHour:1e6,levels:0,wkNo:true,wkFlat:true,wkIgn:true,stopMode:'setup',stopBuf:0.1,rr:3,exitOpp:false,holdH4:24,
+  cap:1000,risk:2,lev:3,fee:0.05,slip:0.02,fundingFlat:0}};
+const paperFrom=Date.parse(PAPER.start+'T00:00:00Z');
 const saveCfg=()=>LS.set('cfg',cfg),saveRules=()=>LS.set('rules',P);
 
 /* ---------- formatting ---------- */
@@ -737,7 +774,7 @@ async function run(){
   if(busy){queued=true;return}busy=true;const tok=++runTok;
   try{
     const now=Date.now(),k=cfg.sym+'|'+DS.m15.length+'|'+(DS.m15.at(-1)||[])[4]+'|'+DS.h1.length+'|'+DS.h4.length;
-    const msg={type:'run',P:rulesForEngine(),now,from:P.from?Date.parse(P.from+'T00:00:00Z'):null,funding};
+    const msg={type:'run',P:rulesForEngine(),now,from:P.from?Date.parse(P.from+'T00:00:00Z'):null,funding,paper:{from:paperFrom,rules:PAPER.rules}};
     if(k!==sentKey){msg.data={m15:DS.m15,h1:DS.h1,h4:DS.h4,d1:DS.d1};msg.dkey=k;sentKey=k}
     const r=await engine(msg);
     if(tok!==runTok)return;
@@ -821,10 +858,12 @@ function detectEvents(){
   if(!RES)return;const st=stanceOf(RES),add=(txt,cls)=>{events.unshift({t:Date.now(),txt,cls});events.length=Math.min(events.length,40);LS.set('events',events);notify(txt)};
   if(!prevRES||prevRES._sym!==cfg.sym){RES._sym=cfg.sym;RES._st=st.key;return}
   RES._sym=cfg.sym;RES._st=st.key;
-  const a=prevRES.trades.length,b=RES.trades.length;
-  if(b>a){const t=RES.trades[b-1];add(`Simulated ${t.s===1?'long':'short'} closed (${t.why}): ${fS(t.pnl)}, ${fR(t.R)}.`,t.pnl>=0?'y':'n')}
-  if(RES.open&&(!prevRES.open||prevRES.open.t0!==RES.open.t0))add(`Simulated ${RES.open.s===1?'long':'short'} opened at ${fP(RES.open.entry)}, stop ${fP(RES.open.stop)}${RES.open.target?`, target ${fP(RES.open.target)}`:''}.`,RES.open.s===1?'y':'n');
-  else if(prevRES._st!==st.key)add(`${st.head}: ${st.sub}`,'w');
+  const pa=prevRES.paper,pb=RES.paper;let traded=false;
+  if(pa&&pb){
+    if(pb.trades.length>pa.trades.length){const t=pb.trades[pb.trades.length-1];add(`Paper ${t.s===1?'long':'short'} closed (${t.why}): ${fS(t.pnl)}, ${fR(t.R)}. Balance ${fD(pb.cash)}.`,t.pnl>=0?'y':'n');traded=true}
+    if(pb.open&&(!pa.open||pa.open.t0!==pb.open.t0)){const o=pb.open;add(`Paper ${o.s===1?'long':'short'} opened at ${fP(o.entry)}, stop ${fP(o.stop)}${o.target?`, target ${fP(o.target)}`:''}.`,o.s===1?'y':'n');traded=true}
+  }
+  if(!traded&&prevRES._st!==st.key)add(`${st.head}: ${st.sub}`,'w');
 }
 let audio=null;
 function notify(txt){
@@ -873,8 +912,22 @@ function renderLevels(){
   $('#levels').innerHTML=rows.join('')||'<tr><td class="muted">No levels yet.</td></tr>';
   $('#pxNow').textContent=`price ${fP(px)}`;
 }
+function renderPaper(){
+  if(!RES||!RES.paper)return;const p=RES.paper,cap=PAPER.rules.cap,o=p.open,px=lastPx||RES.now.price,up=o?o.s*(px-o.entry)*o.qty:0,bal=p.cash+up,ret=(bal-cap)/cap;
+  const day=Math.max(1,Math.floor((Date.now()-paperFrom)/864e5)+1),T=p.trades,w=T.filter(t=>t.pnl>0).length;
+  $('#paperFor').textContent=`${cfg.sym} · since ${fDate(paperFrom)} · day ${day}`;
+  const k=(a,b,c='',d='')=>`<div class="stat"><span>${a}</span><b class="${c}" ${d}>${b}</b></div>`;
+  let pos=o?`<p style="margin:8px 0 0"><b class="${o.s===1?'y':'n'}">${o.s===1?'▲ Long':'▼ Short'} open</b> <span class="muted">since ${esc(fT(o.t0))} UTC · entry ${fP(o.entry)} · stop ${fP(o.stop)}${o.target?` · target ${fP(o.target)}`:''}</span></p>`
+    :p.pending?`<p style="margin:8px 0 0" class="w">A paper ${p.pending.s===1?'long':'short'} opens at the next ${TFL(PAPER.rules.trig)} candle.</p>`
+    :`<p class="muted" style="margin:8px 0 0">No open position. Waiting for the next signal that passes every rule.</p>`;
+  $('#paper').innerHTML=`<div class="kpi" style="margin-top:0">${k('Balance',fD(bal),bal>=cap?'y':'n','id="pBal"')}${k('Since start',fPct(ret,2),ret>=0?'y':'n','id="pRet"')}${k('Trades (won)',T.length?`${T.length} (${w})`:'0')}</div>${pos}`+
+    (T.length?`<ul class="trl" style="margin-top:8px">${T.slice().reverse().slice(0,20).map(t=>`<li data-t="${t.t0}"><span class="${t.s===1?'y':'n'}">${t.s===1?'▲ Long':'▼ Short'}</span><span>${esc(fT(t.t0))} <small>→ ${esc(t.why)}</small></span><span class="${t.pnl>=0?'y':'n'}">${fS(t.pnl)} <small>${fR(t.R)}</small></span></li>`).join('')}</ul>`:'')+
+    `<p class="muted" style="margin:8px 0 0">A live forward test from ${fDate(paperFrom)} with $1,000. The rules (${esc(PAPER.name)}) are frozen, so changes in the Rules tab don't touch this account, and every device rebuilds the same record from Binance's candles. Simulated, not real money.</p>`;
+}
+$('#paper').addEventListener('click',e=>{const li=e.target.closest('li[data-t]');if(!li||!V)return;const i=vIdx(+li.dataset.t);if(i>=0){if(isPhone())setTab('chart');chart.timeScale().setVisibleLogicalRange({from:i-80,to:i+50})}});
 function renderEvents(){$('#events').innerHTML=events.length?events.slice(0,15).map(e=>`<li><span>${esc(fT(e.t))}</span><span class="${e.cls||''}">${esc(e.txt)}</span></li>`).join(''):'<li><span>–</span><span class="muted">Nothing yet. Events appear when the stance, a setup, a trigger or a trade changes.</span></li>'}
-function renderLive(){if(!RES||!RES.open)return;const o=RES.open,px=lastPx||RES.now.price,up=o.s*(px-o.entry)*o.qty,a=$('#pxLive'),b=$('#upLive'),c=$('#rLive');if(a)a.textContent=fP(px);if(b){b.textContent=fS(up);b.className=up>=0?'y':'n'}if(c)c.textContent=fR(up/o.risk);document.title=`${o.s===1?'▲':'▼'} ${fS(up)} · TTC`}
+function renderLive(){if(RES&&RES.paper&&RES.paper.open){const p=RES.paper,o=p.open,px=lastPx||RES.now.price,bal=p.cash+o.s*(px-o.entry)*o.qty,ret=(bal-PAPER.rules.cap)/PAPER.rules.cap,a=$('#pBal'),b=$('#pRet');if(a){a.textContent=fD(bal);a.className=bal>=PAPER.rules.cap?'y':'n'}if(b){b.textContent=fPct(ret,2);b.className=ret>=0?'y':'n'}}
+  if(!RES||!RES.open)return;const o=RES.open,px=lastPx||RES.now.price,up=o.s*(px-o.entry)*o.qty,a=$('#pxLive'),b=$('#upLive'),c=$('#rLive');if(a)a.textContent=fP(px);if(b){b.textContent=fS(up);b.className=up>=0?'y':'n'}if(c)c.textContent=fR(up/o.risk);document.title=`${o.s===1?'▲':'▼'} ${fS(up)} · TTC`}
 
 /* ---------- Results tab ---------- */
 function renderRes(){
@@ -904,6 +957,71 @@ function drawEq(){
   sv.innerHTML=`<line x1="${pad}" x2="${W-40}" y1="${y(P.cap)}" y2="${y(P.cap)}" stroke="#3a2840" stroke-dasharray="3 3"/><path d="${path(hv)}" fill="none" stroke="#8f7aa8" stroke-width="1.2" stroke-dasharray="4 3"/><path d="${path(sv2)}" fill="none" stroke="#ffe08a" stroke-width="2"/><text x="${W-36}" y="${y(sv2[sv2.length-1])+4}" fill="#ffe08a" font-size="12">TTC</text><text x="${W-36}" y="${Math.min(Hh-16,Math.max(12,y(hv[hv.length-1])+4))}" fill="#b9a8c4" font-size="12">hold</text><text x="${pad}" y="${Hh-2}" fill="#8f7aa8" font-size="12">${esc(fU(lo))} – ${esc(fU(hi))}</text>`;
 }
 new ResizeObserver(()=>drawEq()).observe($('#eqfig'));
+
+/* ---------- other coins: same frozen rules, run in this browser ---------- */
+const COINS_DEFAULT='BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT, DOGEUSDT, ADAUSDT, AVAXUSDT, LINKUSDT';
+let coinJob=null;
+$('#coinList').value=LS.get('coinList',COINS_DEFAULT);
+async function fetchRange(sym,tf,start,prog,job){
+  let end=null,acc=[];
+  while(true){
+    if(job&&job.stop)return acc;
+    let kl;try{kl=await getJSON(`/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=1500${end?`&endTime=${end}`:''}`)}
+    catch(e){if(/rate limit/.test(e.message)){prog&&prog(-1);await sleep(65000);continue}throw e}
+    if(!kl.length)break;acc=kl.map(num).concat(acc);end=kl[0][0]-1;prog&&prog(acc.length);
+    if(kl[0][0]<=start||kl.length<1500)break;await sleep(200);
+  }
+  return acc.filter(r=>r[0]>=start);
+}
+async function runCoins(){
+  if(coinJob)return;
+  const list=[...new Set($('#coinList').value.toUpperCase().split(/[\s,;]+/).map(x=>x.replace(/[^A-Z0-9]/g,'')).filter(x=>/^[A-Z0-9]{4,20}$/.test(x)))].slice(0,15);
+  if(!list.length)return;LS.set('coinList',list.join(', '));$('#coinList').value=list.join(', ');
+  const job={stop:false,when:Date.now(),depth:cfg.depth,rows:list.map(sym=>({sym,state:'waiting'}))};coinJob=job;
+  $('#coinBtn').disabled=true;$('#coinStop').hidden=false;renderCoins(job);
+  const now=Date.now(),start15=now-cfg.depth*365*864e5,startHi=start15-420*864e5;
+  for(const row of job.rows){
+    if(job.stop){row.state='stopped';continue}
+    try{
+      let data;
+      if(row.sym===cfg.sym&&DS.m15.length&&DS.m15[0][0]<=start15+9e5)data={m15:DS.m15.filter(r=>r[0]>=start15),h1:DS.h1,h4:DS.h4,d1:DS.d1};
+      else{
+        data={};
+        for(const[k,tf,st]of[['m15','15m',start15],['h1','1h',startHi],['h4','4h',startHi],['d1','1d',startHi-200*864e5]]){
+          data[k]=await fetchRange(row.sym,tf,st,n=>{row.state=n<0?'Binance rate limit: waiting a minute':`loading ${tf} candles: ${n.toLocaleString()}`;renderCoins(job)},job);
+          if(job.stop)break;
+        }
+        if(job.stop){row.state='stopped';renderCoins(job);continue}
+      }
+      if(!data.m15||data.m15.length<3000){row.state='too little history';renderCoins(job);continue}
+      row.state='running the rules';renderCoins(job);
+      const r=await engine({type:'coin',sym:row.sym,data,now,from:start15,P:PAPER.rules});
+      if(r.type!=='coin'||r.error)row.state='could not run: '+(r.error||'engine error');
+      else Object.assign(row,{state:'done',stats:r.stats,eq:r.eq,hold:r.hold,R:r.R,first:r.first,second:r.second,t0:r.t0});
+    }catch(e){row.state='could not load: '+e.message}
+    renderCoins(job);
+  }
+  coinJob=null;$('#coinBtn').disabled=false;$('#coinStop').hidden=true;
+  const keep={when:job.when,depth:job.depth,rows:job.rows.map(r=>({sym:r.sym,state:r.state,eq:r.eq,hold:r.hold,R:r.R,first:r.first,second:r.second,t0:r.t0,
+    stats:r.stats&&{n:r.stats.n,wr:r.stats.wr,eR:r.stats.eR,eRlo:r.stats.eRlo,eRhi:r.stats.eRhi,pf:r.stats.pf,ret:r.stats.ret,dd:r.stats.dd}}))};
+  LS.set('coinRes',keep);renderCoins(keep);
+}
+function renderCoins(job){
+  if(!job){$('#coinOut').innerHTML='';return}
+  const tuned=x=>x==='BTCUSDT',done=job.rows.filter(r=>r.stats&&r.stats.n),oth=done.filter(r=>!tuned(r.sym)),R=[].concat(...oth.map(r=>r.R||[]));
+  const n=R.length,m=n?R.reduce((a,b)=>a+b,0)/n:null,sd=n>1?Math.sqrt(R.reduce((a,b)=>a+(b-m)**2,0)/(n-1)):null,se=sd!=null?sd/Math.sqrt(n):null,lo=se!=null?m-1.96*se:null,hi=se!=null?m+1.96*se:null;
+  const pos=oth.filter(r=>r.stats.eR>0).length,busy=job.rows.some(r=>!['done','stopped','too little history'].includes(r.state)&&!/^could not/.test(r.state));
+  let sum='';
+  if(oth.length){sum=`<div class="note">${pos} of ${oth.length} other coin${oth.length===1?'':'s'} came out positive. All their trades together: ${n} trades, average ${fR(m)} per trade (95%: ${fR(lo)} to ${fR(hi)}). ${n<60?'Too few trades yet to judge.':lo>0?'The range sits above zero on coins the rules never saw: evidence the edge is real, not luck.':hi<0?'The range sits below zero: on other coins these rules lose, so the BTC result is probably luck.':'The range includes zero: other coins neither confirm nor rule out the edge.'}</div>`}
+  $('#coinOut').innerHTML=sum+`<div style="overflow-x:auto"><table class="coins"><tr><th>Coin</th><th>Trades</th><th>Avg</th><th>95% range</th><th>Return</th><th>Max DD</th><th>Hold</th><th>1st half</th><th>2nd half</th></tr>${job.rows.map(r=>{
+    if(!r.stats||!r.stats.n)return `<tr><td>${esc(r.sym)}</td><td class="st" colspan="8">${esc(r.state==='done'?'no trades':r.state)}</td></tr>`;
+    const s=r.stats,cap=PAPER.rules.cap;
+    return `<tr><td>${esc(r.sym)}${tuned(r.sym)?' <span class="muted">(tuned)</span>':''}</td><td>${s.n}</td><td class="${s.eR>=0?'y':'n'}">${fR(s.eR)}</td><td class="muted">${fR(s.eRlo)} to ${fR(s.eRhi)}</td><td class="${s.ret>=0?'y':'n'}">${fPct(s.ret,0)}</td><td>${fPct(s.dd,0)}</td><td>${fPct((r.hold-cap)/cap,0)}</td><td>${r.first?fR(r.first.eR):'–'}</td><td>${r.second?fR(r.second.eR):'–'}</td></tr>`}).join('')}</table></div>`+
+    `<p class="muted">${busy?'Running…':`Run ${fT(job.when)} UTC over ${job.depth} year${job.depth===1?'':'s'}.`} Funding is estimated at 0.01% per 8h for the other coins. BTC is where the rules were chosen, so only the other coins count as an independent test.</p>`;
+}
+$('#coinBtn').addEventListener('click',runCoins);
+$('#coinStop').addEventListener('click',()=>{if(coinJob){coinJob.stop=true;$('#coinStop').hidden=true}});
+renderCoins(LS.get('coinRes',null));
 
 /* ---------- Rules tab ---------- */
 const RULES=[
@@ -1124,7 +1242,7 @@ $('#vtf').innerHTML=['15m','1h','4h','1d'].map(t=>`<button type="button" data-tf
 $('#vtf').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cfg.vtf=b.dataset.tf;saveCfg();$$('#vtf button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.tf===cfg.vtf));buildView.done=false;buildView();loadOI()});
 $('#sym').value=cfg.sym;
 $('#ctl').addEventListener('submit',e=>{e.preventDefault();const v=$('#sym').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,'');if(!/^[A-Z0-9]{4,20}$/.test(v)){$('#sym').value=cfg.sym;return}if(v!==cfg.sym){liqs.length=0;liqL=liqS=0}cfg.sym=v;saveCfg();buildView.done=false;load()});
-function renderAll(){renderNow();renderRes();drawTrades()}
+function renderAll(){renderNow();renderPaper();renderRes();drawTrades()}
 
 renderAlertBtn();renderRules();setTab(LS.get('tab','now'));renderEvents();
 if(location.protocol==='https:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

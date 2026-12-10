@@ -106,7 +106,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
     <canvas id="heat"></canvas>
     <div id="chart"></div>
     <div id="legend"></div>
-    <div id="loading"><div class="box"><div id="loadMsg">Starting…</div><div class="bar"><i id="loadBar"></i></div><p class="muted" id="loadSub">The first load downloads years of candles (up to a minute) and keeps them on this device, so later opens take seconds.</p></div></div>
+    <div id="loading"><div class="box"><div id="loadMsg">Starting…</div><div class="bar"><i id="loadBar"></i></div><p class="muted" id="loadSub">The first load downloads five years of candles (about a minute) and keeps them on this device, so later opens take seconds.</p></div></div>
   </section>
   <aside class="side">
     <div class="tabs" role="tablist">
@@ -185,6 +185,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 </style>
     <div class="pane" id="tab-res" hidden>
       <section class="sec">
+        <div class="seg" id="period" role="group" aria-label="Results period" style="margin-bottom:12px"><button type="button" data-y="1">1 year</button><button type="button" data-y="2">2 years</button><button type="button" data-y="5">5 years</button></div>
         <h2 id="resTitle">Results</h2>
         <div class="hero" id="hero"></div>
         <div class="kpi" id="kpi"></div>
@@ -699,7 +700,8 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const LS={get(k,d){try{const v=localStorage.getItem('ttc2.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('ttc2.'+k,JSON.stringify(v))}catch(e){}}};
 const E=window.TTC,TF=E.TF,API='https://fapi.binance.com',WSS='wss://fstream.binance.com/stream?streams=';
 const KEY={m15:'15m',h1:'1h',h4:'4h',d1:'1d'},VK={'15m':'m15','1h':'h1','4h':'h4','1d':'d1'};
-const cfg=Object.assign({sym:'BTCUSDT',vtf:'4h',depth:matchMedia('(max-width:760px)').matches?2:5,preset:'validated',alerts:false,heat:false},LS.get('cfg',{}));
+const cfg=Object.assign({sym:'BTCUSDT',vtf:'4h',depth:5,period:5,preset:'validated',alerts:false,heat:false},LS.get('cfg',{}));
+if(!cfg.depthSet&&cfg.depth<5)cfg.depth=5;if(cfg.period>cfg.depth)cfg.period=cfg.depth;
 const P=Object.assign({},E.DEFAULTS,E.PRESETS.validated,{cap:1000,risk:2,lev:3,fee:0.05,slip:0.02,from:''},LS.get('rules',{}));
 /* paper account: rules frozen on 10 Dec 2026, written out in full so later changes to defaults or presets can never rewrite its record */
 const PAPER={start:'2026-12-10',name:'Validated v1',rules:{trig:'m15',setupTf:'h1',bias:'both',requireSetup:true,pivot:4,maxBars:40,neckWait:5,minLeg:0.5,maxOvershoot:1.5,setupFresh:8,
@@ -774,7 +776,7 @@ async function run(){
   if(busy){queued=true;return}busy=true;const tok=++runTok;
   try{
     const now=Date.now(),k=cfg.sym+'|'+DS.m15.length+'|'+(DS.m15.at(-1)||[])[4]+'|'+DS.h1.length+'|'+DS.h4.length;
-    const msg={type:'run',P:rulesForEngine(),now,from:P.from?Date.parse(P.from+'T00:00:00Z'):null,funding,paper:{from:paperFrom,rules:PAPER.rules}};
+    const msg={type:'run',P:rulesForEngine(),now,from:P.from?Date.parse(P.from+'T00:00:00Z'):now-cfg.period*365*864e5,funding,paper:{from:paperFrom,rules:PAPER.rules}};
     if(k!==sentKey){msg.data={m15:DS.m15,h1:DS.h1,h4:DS.h4,d1:DS.d1};msg.dkey=k;sentKey=k}
     const r=await engine(msg);
     if(tok!==runTok)return;
@@ -932,7 +934,7 @@ function renderLive(){if(RES&&RES.paper&&RES.paper.open){const p=RES.paper,o=p.o
 /* ---------- Results tab ---------- */
 function renderRes(){
   if(!RES)return;const r=RES,s=r.stats,days=Math.max(1,Math.round((r.t1-r.t0)/864e5)),ret=(r.eq-P.cap)/P.cap,hret=(r.hold-P.cap)/P.cap,base=cfg.sym.replace(/USDT$|USDC$/,'');
-  $('#resTitle').textContent=`${fD(P.cap).replace(/\.00$/,'')} following the system since ${fDate(r.t0)}`;
+  $('#resTitle').textContent=`${fD(P.cap).replace(/\.00$/,'')} following the system since ${fDate(r.t0)}${P.from?' (start date from Rules)':''}`;
   $('#hero').innerHTML=`<b class="${r.eq>=P.cap?'y':'n'}">${fD(r.eq)}</b><span class="muted"><span class="${ret>=0?'y':'n'}">${fPct(ret)}</span> over ${days} days${r.open?', open trade at the live price':''}. Holding ${esc(base)}: <span class="${hret>=0?'y':'n'}">${fPct(hret)}</span> (${fD(r.hold)}).</span>`;
   const k=(a,b,c='',d='')=>`<div class="stat"><span>${a}</span><b class="${c}">${b}</b>${d?`<small>${d}</small>`:''}</div>`;
   $('#kpi').innerHTML=k('Trades',s.n,'',`${s.wins} won, ${s.n-s.wins} lost`)+k('Win rate',s.wr==null?'–':Math.round(s.wr*100)+'%','',s.wrCI?`95%: ${Math.round(s.wrCI[0]*100)}–${Math.round(s.wrCI[1]*100)}%`:'')
@@ -950,6 +952,10 @@ function renderRes(){
   $('#trN').textContent=`${s.n} closed${r.open?' + 1 open':''}`;
   $('#trades').innerHTML=r.trades.slice().reverse().slice(0,300).map((t,i)=>`<li data-t="${t.t0}" tabindex="0"><span class="${t.s===1?'y':'n'}">${t.s===1?'▲ Long':'▼ Short'}</span><span>${esc(fT(t.t0))} <small>→ ${esc(t.why)}</small></span><span class="${t.pnl>=0?'y':'n'}">${fS(t.pnl)} <small>${fR(t.R)}</small></span></li>`).join('')||'<li class="muted">No closed trades.</li>';
 }
+function renderPeriod(){$$('#period button').forEach(b=>b.setAttribute('aria-pressed',!P.from&&+b.dataset.y===cfg.period))}
+$('#period').addEventListener('click',e=>{const b=e.target.closest('button[data-y]');if(!b)return;const y=+b.dataset.y;cfg.period=y;
+  if(P.from){P.from='';saveRules();renderRules()}
+  if(y>cfg.depth){cfg.depth=y;cfg.depthSet=true;saveCfg();renderPeriod();load()}else{saveCfg();renderPeriod();run()}});
 function drawEq(){
   const sv=$('#eq'),W=sv.clientWidth,Hh=sv.clientHeight;if(!RES||!W||RES.curve.length<2){sv.innerHTML='';return}
   const c=RES.curve,p0=c[0].px,hv=c.map(p=>P.cap/p0*p.px),sv2=c.map(p=>p.v),all=sv2.concat(hv,[P.cap]),lo=Math.min(...all),hi=Math.max(...all),pad=4;
@@ -1054,7 +1060,7 @@ const RULES=[
     ['lev','Max leverage (×)','num',[1,20,0.5],''],
     ['fee','Fee per side (%)','num',[0,0.5,0.01],'Binance taker is about 0.05%.'],
     ['slip','Slippage per side (%)','num',[0,1,0.01],''],
-    ['from','Start date (UTC, empty = all history)','date',null,'Set it to today to paper-trade forward from now.']]]
+    ['from','Backtest start date (UTC, optional)','date',null,'Leave empty to use the 1, 2 or 5-year switch in Results. The paper account is separate and always starts on 10 Dec 2026.']]]
 ];
 function presetMatch(){for(const[k,p]of Object.entries(E.PRESETS)){if(Object.entries(p).every(([a,b])=>a==='label'||P[a]===b))return k}return'custom'}
 function renderRules(){
@@ -1085,7 +1091,7 @@ $('#robBtn').addEventListener('click',async()=>{
   const good=r.rows.filter(x=>x.eR>0).length;
   $('#rob').innerHTML=`<p class="muted">${good} of ${r.rows.length} variations stay positive. Gold = your current setting. "1st"/"2nd" = first and second half of the history.</p><div style="overflow-x:auto"><table class="rob"><tr><th>Rule</th><th>Value</th><th>Trades</th><th>Avg</th><th>1st</th><th>2nd</th><th>Return</th><th>Max DD</th></tr>${r.rows.map(x=>`<tr class="${x.cur?'cur':''}"><td>${esc(nm[x.k]||x.k)}</td><td>${x.v}</td><td>${x.n}</td><td class="${x.eR>=0?'y':'n'}">${fR(x.eR)}</td><td>${fR(x.a)}</td><td>${fR(x.b)}</td><td>${fPct(x.ret,0)}</td><td>${fPct(x.dd,0)}</td></tr>`).join('')}</table></div>`;
 });
-$('#depth').addEventListener('change',()=>{cfg.depth=+$('#depth').value;saveCfg();load()});
+$('#depth').addEventListener('change',()=>{cfg.depth=+$('#depth').value;cfg.depthSet=true;if(cfg.period>cfg.depth)cfg.period=cfg.depth;saveCfg();load()});
 $('#wipe').addEventListener('click',async()=>{await DB.clear();load()});
 
 /* ---------- chart ---------- */
@@ -1242,7 +1248,7 @@ $('#vtf').innerHTML=['15m','1h','4h','1d'].map(t=>`<button type="button" data-tf
 $('#vtf').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;cfg.vtf=b.dataset.tf;saveCfg();$$('#vtf button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.tf===cfg.vtf));buildView.done=false;buildView();loadOI()});
 $('#sym').value=cfg.sym;
 $('#ctl').addEventListener('submit',e=>{e.preventDefault();const v=$('#sym').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,'');if(!/^[A-Z0-9]{4,20}$/.test(v)){$('#sym').value=cfg.sym;return}if(v!==cfg.sym){liqs.length=0;liqL=liqS=0}cfg.sym=v;saveCfg();buildView.done=false;load()});
-function renderAll(){renderNow();renderPaper();renderRes();drawTrades()}
+function renderAll(){renderNow();renderPaper();renderRes();renderPeriod();drawTrades()}
 
 renderAlertBtn();renderRules();setTab(LS.get('tab','now'));renderEvents();
 if(location.protocol==='https:'&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});

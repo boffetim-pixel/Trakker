@@ -11,4 +11,12 @@ Open it at **https://boffetim-pixel.github.io/Trakker/**. On a phone, use Share 
 
 Market data comes straight from Binance USDⓈ-M futures in your browser. Binance refuses US IP addresses. Candles are cached on the device. Nothing is sent anywhere else.
 
+## Rule sets
+
+- **TBD swing** (default, closest to her method): 1D and 4h agree → 4h M/W setup → 1h M/W trigger with a volume spike and delta divergence on the second leg, UK/US sessions only, target at the next liquidity level (last week's, yesterday's or the Asia session's high/low, or the 200/800 EMA). On Binance BTC perpetuals, Dec 2021 to Dec 2026: 56 trades, +0.24R per trade, positive every year 2022–2026, 9.5% max drawdown. Not proven: few trades, and some switches were chosen after seeing the data.
+- **Validated** (15m): chosen on Bitstamp spot data. On Binance futures it was about break-even in 2021–23 and lost in 2024 to May 2026.
+- **TBD position**: 4h trigger under a 1D setup, held for weeks. Too few trades to judge.
+
+Two frozen paper accounts run side by side: *Validated v1* from 10 Dec 2026 and *TBD swing v1* from 13 Dec 2026. The Analysis tab also has a cycle-bottom monitor (daily drop levels, drawdown, hash ribbons from mempool.space), which is a checklist, not a trade rule.
+
 This is not TradeTravelChill's proprietary TBD system, and nothing here is financial advice. Simulated results are hypothetical and include fees, slippage and funding.

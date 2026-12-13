@@ -1299,11 +1299,11 @@ async function loadHash(){if(HASH||Date.now()-hashTried<6e5)return;hashTried=Dat
   const sma=(n,e)=>{let t=0;for(let i=e-n+1;i<=e;i++)t+=a[i];return t/n},L=a.length-1,cap=[];for(let i=L-29;i<=L;i++)cap.push(sma(30,i)<sma(60,i));HASH={now:cap[cap.length-1],recent:cap.some(x=>x),days:cap.filter(x=>x).length}}catch(e){HASH={err:true}}renderCycle()}
 function renderCycle(){
   const rows=DS.d1;if(!rows||rows.length<120)return;const D1=E.series(rows,'1d'),n=D1.n-1;let ai=0;for(let i=0;i<=n;i++)if(D1.h[i]>D1.h[ai])ai=i;
-  const ath=D1.h[ai],px=lastPx||D1.c[n],dd=px/ath-1,pv=E.pivots(D1.h,D1.l,5,n).lo.filter(i=>i>ai);let drops=0,prev=ath;for(const i of pv){if(D1.l[i]<prev){drops++;prev=D1.l[i]}}
+  const ath=D1.h[ai],px=lastPx||D1.c[n],dd=px/ath-1,pv=E.pivots(D1.h,D1.l,5,n).lo.filter(i=>i>ai);let drops=0,prev=ath;for(const i of pv){if(D1.l[i]<prev*0.9){drops++;prev=D1.l[i]}}
   const deep=dd<=-0.5,third=drops>=3,h=HASH,hOk=h&&!h.err&&(h.now||h.recent);
   const items=[
     {ic:deep?'ok':'wait',t:'Deep drawdown from the high',p:`${fPct(dd,1)} from ${fP(ath)} (${fDate(D1.t[ai])}). Past cycle bottoms were 65–85% down; she expects less each cycle.`},
-    {ic:third?'ok':'wait',t:'Daily drop levels since the high',p:`${drops} lower daily swing low${drops===1?'':'s'} since the high. She looks for level three on the daily chart.`},
+    {ic:third?'ok':'wait',t:'Daily drop levels since the high',p:`${drops} daily swing low${drops===1?'':'s'} since the high, each at least 10% below the last. She looks for level three on the daily chart; her own count is by eye and can differ from this one.`},
     {ic:!h?'':h.err?'':hOk?'ok':'wait',t:'Miner capitulation (hash ribbons)',p:!h?'Loading hash-rate data…':h.err?'Hash-rate data could not be loaded (mempool.space).':h.now?'On now: the 30-day average hash rate is below the 60-day average.':h.recent?`Ended recently (on for ${h.days} of the last 30 days).`:'Off: miners are not capitulating.'},
     {ic:'',t:'Then',p:'Wait for a daily or 4h W formation before buying, and buy spot in stages. None of this is tested; there are only a handful of past cycles.'}];
   const zone=deep&&third&&hOk;

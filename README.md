@@ -17,6 +17,10 @@ Market data comes straight from Binance USDⓈ-M futures in your browser. Binanc
 - **Validated** (15m): chosen on Bitstamp spot data. On Binance futures it was about break-even in 2021–23 and lost in 2024 to May 2026.
 - **TBD position**: 4h trigger under a 1D setup, held for weeks. Too few trades to judge.
 
+**Long term (Now tab):** a spot cycle layer. Hold BTC while the weekly candle closes above the weekly 50 EMA, cash otherwise, with an optional crash-buy add-on (half a position on a daily W after a 50% fall, 20% stop). On Binance spot 2018 to Dec 2026, including 0.1% fees and 0.05% slippage: $1,000 → about $12,400 against $3,500 for holding, worst drawdown −53% against −81%.
+
+All backtests include fees, slippage and, for futures, real funding.
+
 Two frozen paper accounts run side by side: *Validated v1* from 10 Dec 2026 and *TBD swing v1* from 13 Dec 2026. The Analysis tab also has a cycle-bottom monitor (daily drop levels, drawdown, hash ribbons from mempool.space), which is a checklist, not a trade rule.
 
 This is not TradeTravelChill's proprietary TBD system, and nothing here is financial advice. Simulated results are hypothetical and include fees, slippage and funding.
